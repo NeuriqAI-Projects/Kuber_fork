@@ -1670,6 +1670,25 @@ export async function saveCampaignAttachments(token: string, campaignId: string,
   return apiFetch(`/api/v1/campaigns/${campaignId}/attachments`, { method: "PUT", body: JSON.stringify({ attachments }) }, token);
 }
 
+// ─── Dashboard: the leads behind a temperature (Hot leads card, Reply temperature rows) ───
+
+export type TemperatureLeadRow = {
+  campaign_lead_id: string;
+  lead_id: string;
+  name: string;
+  organization: string | null;
+  campaign: string | null;
+  last_reply_at: string | null;
+};
+export type LeadTemperature = "hot" | "cold" | "ooo" | "unsubscribed";
+
+/** `scope` "all" = every lead of that temperature in the company, "mine" = only those of the member's own leads. */
+export async function fetchTemperatureLeads(
+  token: string, temperature: LeadTemperature, limit = 10,
+): Promise<{ leads: TemperatureLeadRow[]; total: number; scope: "all" | "mine" }> {
+  return apiFetch(`/api/v1/dashboard/temperature-leads?temperature=${temperature}&limit=${limit}`, {}, token);
+}
+
 // ─── Per-lead Attachment Override ──────────────────────────────────────────────
 
 export async function uploadCampaignLeadAttachment(

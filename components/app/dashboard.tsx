@@ -6,7 +6,7 @@ import {
 } from "recharts";
 import {
   Activity, ArrowRight, LayoutDashboard, Mail,
-  Megaphone, Tags, TrendingUp, Users, Zap, Flame, Pencil,
+  Megaphone, Tags, TrendingUp, Users, Zap, Pencil,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -17,6 +17,8 @@ import { renameImport, getAccessToken, type ImportBatch } from "@/lib/api-client
 import { ServiceHealthBanner } from "@/components/app/service-health-banner";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatTile } from "@/components/ui/stat-tile";
+import Link from "next/link";
+import { HotLeadsTile, TemperatureLeadsPopover } from "@/components/app/temperature-leads-popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
@@ -122,6 +124,9 @@ function ChartTooltip({ active, payload, label }: {
 }
 
 /** Legend row next to a donut: swatch, name, count, share. */
+// A pressable card: hover tint, pointer.
+const TILE_LINK = "h-full cursor-pointer transition-colors hover:bg-hover";
+
 function LegendRow({ color, name, value, pct }: { color: string; name: string; value: number; pct: number }) {
   return (
     <div className="flex h-7 items-center gap-2 text-[13px]">
@@ -181,10 +186,10 @@ export function DashboardView({
 
   const temperatureData = temperatureBreakdown
     ? [
-        { name: "Hot", value: temperatureBreakdown.hot, color: TEMPERATURE_COLORS.hot },
-        { name: "Cold", value: temperatureBreakdown.cold, color: TEMPERATURE_COLORS.cold },
-        { name: "Out of office", value: temperatureBreakdown.ooo, color: TEMPERATURE_COLORS.ooo },
-        { name: "Unsubscribed", value: temperatureBreakdown.unsubscribed, color: TEMPERATURE_COLORS.unsubscribed },
+        { name: "Hot", key: "hot" as const, value: temperatureBreakdown.hot, color: TEMPERATURE_COLORS.hot },
+        { name: "Cold", key: "cold" as const, value: temperatureBreakdown.cold, color: TEMPERATURE_COLORS.cold },
+        { name: "Out of office", key: "ooo" as const, value: temperatureBreakdown.ooo, color: TEMPERATURE_COLORS.ooo },
+        { name: "Unsubscribed", key: "unsubscribed" as const, value: temperatureBreakdown.unsubscribed, color: TEMPERATURE_COLORS.unsubscribed },
       ].filter((d) => d.value > 0)
     : [];
   const temperatureTotal = temperatureData.reduce((a, d) => a + d.value, 0);
@@ -217,36 +222,50 @@ export function DashboardView({
 
           {/* ── Headline numbers ── */}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <StatTile
-              label="Total leads" icon={Users}
-              value={loading ? pulse("w-14") : totalLeads}
-              sub={`${leadsThisMonth} added this month`}
-            />
-            <StatTile
-              label="Hot leads" icon={Flame} tone="red"
+            <Link href="/leads" className="block">
+              <StatTile
+                label="Total leads" icon={Users}
+                value={loading ? pulse("w-14") : totalLeads}
+                sub={`${leadsThisMonth} added this month`}
+                className={TILE_LINK}
+              />
+            </Link>
+            <HotLeadsTile
               value={loading ? pulse("w-10") : hotLeads}
               sub={`${Math.round(hotLeads / Math.max(totalLeads, 1) * 100)}% of total`}
             />
-            <StatTile
-              label="Emails sent" icon={Mail} tone="sky"
-              value={loading ? pulse("w-12") : totalSent}
-              sub={`${campaigns.length} campaigns`}
-            />
-            <StatTile
-              label="Reply rate" icon={Activity} tone="amber"
-              value={loading ? pulse("w-10") : `${replyRate}%`}
-              sub={`${totalReplied} replies total`}
-            />
-            <StatTile
-              label="Live campaigns" icon={Megaphone}
-              value={loading ? pulse("w-8") : liveCampaigns}
-              sub={`${campaigns.length} total created`}
-            />
-            <StatTile
-              label="Enriched" icon={Zap} tone="zinc"
-              value={loading ? pulse("w-12") : enrichedLeads}
-              sub={`${Math.round(enrichedLeads / Math.max(totalLeads, 1) * 100)}% done`}
-            />
+            <Link href="/campaigns" className="block">
+              <StatTile
+                label="Emails sent" icon={Mail} tone="sky"
+                value={loading ? pulse("w-12") : totalSent}
+                sub={`${campaigns.length} campaigns`}
+                className={TILE_LINK}
+              />
+            </Link>
+            <Link href="/unibox" className="block">
+              <StatTile
+                label="Reply rate" icon={Activity} tone="amber"
+                value={loading ? pulse("w-10") : `${replyRate}%`}
+                sub={`${totalReplied} replies total`}
+                className={TILE_LINK}
+              />
+            </Link>
+            <Link href="/campaigns?status=Live" className="block">
+              <StatTile
+                label="Live campaigns" icon={Megaphone}
+                value={loading ? pulse("w-8") : liveCampaigns}
+                sub={`${campaigns.length} total created`}
+                className={TILE_LINK}
+              />
+            </Link>
+            <Link href="/leads?statuses=Enriched" className="block">
+              <StatTile
+                label="Enriched" icon={Zap} tone="zinc"
+                value={loading ? pulse("w-12") : enrichedLeads}
+                sub={`${Math.round(enrichedLeads / Math.max(totalLeads, 1) * 100)}% done`}
+                className={TILE_LINK}
+              />
+            </Link>
           </div>
 
           {/* ── Pipeline trend + stage split ── */}
@@ -333,11 +352,14 @@ export function DashboardView({
                     </ResponsiveContainer>
                   </div>
                   <div className="min-w-0 flex-1">
+                    {/* Hover or press a row: the leads behind it (hot, cold, out of office, unsubscribed). */}
                     {temperatureData.map((d) => (
-                      <LegendRow
-                        key={d.name} color={d.color} name={d.name} value={d.value}
-                        pct={Math.round((d.value / Math.max(temperatureTotal, 1)) * 100)}
-                      />
+                      <TemperatureLeadsPopover key={d.name} temperature={d.key} title={d.name} className="rounded-md px-1 -mx-1 transition-colors hover:bg-hover">
+                        <LegendRow
+                          color={d.color} name={d.name} value={d.value}
+                          pct={Math.round((d.value / Math.max(temperatureTotal, 1)) * 100)}
+                        />
+                      </TemperatureLeadsPopover>
                     ))}
                   </div>
                 </div>

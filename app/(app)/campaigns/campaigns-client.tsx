@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/lib/app-context";
@@ -64,7 +64,12 @@ export function CampaignsClient() {
   }, []);
 
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<CampaignStatus | "All">("All");
+  // /campaigns?status=Live (the dashboard's Live campaigns card) opens on that filter.
+  const searchParams = useSearchParams();
+  const [statusFilter, setStatusFilter] = useState<CampaignStatus | "All">(() => {
+    const s = searchParams.get("status");
+    return s === "Draft" || s === "Live" || s === "Paused" ? s : "All";
+  });
   const [ownerFilter, setOwnerFilter] = useState<string>("all");
   const usersQuery = useCached<Profile[]>(
     showOwners && can("team:read") && session ? cacheKeys.users : null,
