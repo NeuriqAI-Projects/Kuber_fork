@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
 
-type Data = { leads: TemperatureLeadRow[]; total: number; scope: "all" | "mine" };
+type Data = { leads: TemperatureLeadRow[]; total: number; scope: "all" | "mine"; failed?: boolean };
 
 /**
  * Wraps a dashboard number (the Hot leads card, a Reply temperature row). Hover or click opens the
@@ -32,11 +32,12 @@ export function TemperatureLeadsPopover({
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const byHover = useRef(false); // hover-opened: keep focus on the card; press / key-opened: focus moves into the list so Tab reaches the leads
 
   // Hover opens after a short pause and closes after a short one, so moving from the trigger into the list keeps it open.
   const later = (next: boolean, ms: number) => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setOpen(next), ms);
+    timer.current = setTimeout(() => { byHover.current = true; setOpen(next); }, ms);
   };
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
@@ -47,21 +48,23 @@ export function TemperatureLeadsPopover({
     setData(null);
     void (async () => {
       try {
-        const r = await fetchTemperatureLeads(await getAccessToken(), temperature);
+        const r = await fetchTemperatureLeads(await getAccessToken(), temperature, 25);
         if (live) setData(r);
       } catch (e) {
-        if (live) { setData({ leads: [], total: 0, scope: "mine" }); toast.error((e as Error).message); }
+        if (live) { setData({ leads: [], total: 0, scope: "mine", failed: true }); toast.error((e as Error).message); }
       }
     })();
     return () => { live = false; };
   }, [open, temperature]);
 
   return (
-    <Popover open={open} onOpenChange={(o) => { if (timer.current) clearTimeout(timer.current); setOpen(o); }}>
+    <Popover open={open} onOpenChange={(o) => { if (timer.current) clearTimeout(timer.current); if (!o) setData(null); setOpen(o); }}>
       <PopoverTrigger asChild>
         <button
           type="button"
           className={cn("block w-full text-left", className)}
+          // A press always opens (Radix would toggle it shut when hover already opened it).
+          onClick={(e) => { e.preventDefault(); if (timer.current) clearTimeout(timer.current); byHover.current = false; setOpen(true); }}
           onPointerEnter={(e) => { if (e.pointerType === "mouse") later(true, 150); }}
           onPointerLeave={(e) => { if (e.pointerType === "mouse") later(false, 200); }}
         >
@@ -70,7 +73,7 @@ export function TemperatureLeadsPopover({
       </PopoverTrigger>
       <PopoverContent
         align="start" className="w-80 p-0"
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        onOpenAutoFocus={(e) => { if (byHover.current) e.preventDefault(); }}
         onPointerEnter={() => { if (timer.current) clearTimeout(timer.current); }}
         onPointerLeave={() => later(false, 200)}
       >
@@ -85,6 +88,8 @@ export function TemperatureLeadsPopover({
             <div className="space-y-2 p-3">
               {[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded bg-secondary" />)}
             </div>
+          ) : data.failed ? (
+            <p className="px-3 py-6 text-center text-sm text-destructive">Could not load the leads. Close and open again.</p>
           ) : data.leads.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">No {title.toLowerCase()} leads.</p>
           ) : data.leads.map((l) => (

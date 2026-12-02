@@ -258,7 +258,7 @@ export function DashboardView({
                 className={TILE_LINK}
               />
             </Link>
-            <Link href="/leads?statuses=Enriched" className="block">
+            <Link href="/leads?statuses=Enriching,Enriched,Open,Closed" className="block">
               <StatTile
                 label="Enriched" icon={Zap} tone="zinc"
                 value={loading ? pulse("w-12") : enrichedLeads}

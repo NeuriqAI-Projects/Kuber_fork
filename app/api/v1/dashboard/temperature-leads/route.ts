@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
 
   const temperature = (req.nextUrl.searchParams.get("temperature") ?? "hot") as Temperature;
   if (!TEMPERATURES.includes(temperature)) return fail(400, "VALIDATION_ERROR", "temperature must be hot, cold, ooo or unsubscribed");
-  const limit = Math.min(25, Math.max(1, Number(req.nextUrl.searchParams.get("limit")) || 10));
+  const limit = Math.min(25, Math.max(1, Math.floor(Number(req.nextUrl.searchParams.get("limit"))) || 10));
   const all = canSeeAll(user.member, "dashboard") && canSeeAll(user.member, "leads");
   try {
     const r = await listLeadsByTemperature(dbForUser(user), { temperature, userId: user.id, all, limit });

@@ -1,5 +1,5 @@
 /**
- * npx tsx --test lib/services/hot-leads.test.mts
+ * npx tsx --test lib/services/temperature-leads.test.mts
  *
  * The dashboard's lists by reply temperature: how a campaign-lead row becomes a line in the list.
  */
