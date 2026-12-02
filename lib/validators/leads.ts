@@ -51,6 +51,9 @@ const csvList = z
   .transform((s) => s.split(",").map((v) => v.trim()).filter(Boolean))
   .optional();
 
+/** campaign_leads.lead_temperature values the Leads "Reply" filter can pick. */
+const temperatureList = csvList.pipe(z.array(z.enum(["hot", "cold", "ooo", "unsubscribed"])).optional());
+
 export const LeadListQuerySchema = z.object({
   country: z.string().optional(),
   email_status: z.string().optional(),
@@ -66,6 +69,7 @@ export const LeadListQuerySchema = z.object({
   statuses: csvList,
   sources: csvList,
   import_ids: csvList,
+  temperatures: temperatureList,
   created_before: z.string().datetime().optional(),
   q: z.string().trim().min(1).max(200).optional(),
   page: z.coerce.number().int().min(1).default(1),

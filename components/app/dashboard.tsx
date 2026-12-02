@@ -6,7 +6,7 @@ import {
 } from "recharts";
 import {
   Activity, ArrowRight, LayoutDashboard, Mail,
-  Megaphone, Tags, TrendingUp, Users, Zap, Pencil,
+  Megaphone, Tags, TrendingUp, Users, Zap, Pencil, Flame,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -18,7 +18,6 @@ import { ServiceHealthBanner } from "@/components/app/service-health-banner";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatTile } from "@/components/ui/stat-tile";
 import Link from "next/link";
-import { HotLeadsTile, TemperatureLeadsPopover } from "@/components/app/temperature-leads-popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
@@ -230,10 +229,14 @@ export function DashboardView({
                 className={TILE_LINK}
               />
             </Link>
-            <HotLeadsTile
-              value={loading ? pulse("w-10") : hotLeads}
-              sub={`${Math.round(hotLeads / Math.max(totalLeads, 1) * 100)}% of total`}
-            />
+            <Link href="/leads?temperatures=hot" className="block">
+              <StatTile
+                label="Hot leads" icon={Flame} tone="red"
+                value={loading ? pulse("w-10") : hotLeads}
+                sub={`${Math.round(hotLeads / Math.max(totalLeads, 1) * 100)}% of total`}
+                className={TILE_LINK}
+              />
+            </Link>
             <Link href="/campaigns" className="block">
               <StatTile
                 label="Emails sent" icon={Mail} tone="sky"
@@ -352,14 +355,14 @@ export function DashboardView({
                     </ResponsiveContainer>
                   </div>
                   <div className="min-w-0 flex-1">
-                    {/* Hover or press a row: the leads behind it (hot, cold, out of office, unsubscribed). */}
+                    {/* Press a row: the Leads tab, filtered to that reply temperature. */}
                     {temperatureData.map((d) => (
-                      <TemperatureLeadsPopover key={d.name} temperature={d.key} title={d.name} className="rounded-md px-1 -mx-1 transition-colors hover:bg-hover">
+                      <Link key={d.name} href={`/leads?temperatures=${d.key}`} className="-mx-1 block rounded-md px-1 transition-colors hover:bg-hover">
                         <LegendRow
                           color={d.color} name={d.name} value={d.value}
                           pct={Math.round((d.value / Math.max(temperatureTotal, 1)) * 100)}
                         />
-                      </TemperatureLeadsPopover>
+                      </Link>
                     ))}
                   </div>
                 </div>

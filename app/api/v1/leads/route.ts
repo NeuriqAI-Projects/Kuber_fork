@@ -97,7 +97,7 @@ export async function GET(req: NextRequest) {
   const parsed = LeadListQuerySchema.safeParse(sp);
   if (!parsed.success) return fail(400, "VALIDATION_ERROR", "Invalid query", parsed.error.flatten());
 
-  const { country, email_status, lead_source, organization_id, email_domain_catchall, import_id, created_after, assigned_to, statuses, sources, import_ids, created_before, q: search, page, limit, count: countMode } = parsed.data;
+  const { country, email_status, lead_source, organization_id, email_domain_catchall, import_id, created_after, assigned_to, statuses, sources, import_ids, temperatures, created_before, q: search, page, limit, count: countMode } = parsed.data;
   const db = dbForUser(user);
 
   // ?stamp=1: the Leads page's 30 s poll asks this first (~100 bytes, 2 one-row
@@ -123,9 +123,10 @@ export async function GET(req: NextRequest) {
       .from(search ? "leads_search" : "leads")
       .select(
         // !lead_id: campaign_leads also FKs to leads via replaced_by_lead_id.
-        `*, organizations(id, name, domain, domain_source, unsubscribed, has_scraped, enrichment_stage, company_description, sells_to, last_error),
+        // Typed as plain string: the optional temp_match embed makes it dynamic.
+        (`*, organizations(id, name, domain, domain_source, unsubscribed, has_scraped, enrichment_stage, company_description, sells_to, last_error),
          campaign_leads!lead_id(crm_status, interest_status, created_at, campaigns(id, name)),
-         imports(id, label, color)`,
+         imports(id, label, color)${temperatures?.length ? ", temp_match:campaign_leads!lead_id!inner(lead_temperature)" : ""}`) as string,
         countMode === "exact" ? { count: "exact" } : undefined
       )
       .eq("is_deleted", false)
@@ -160,6 +161,10 @@ export async function GET(req: NextRequest) {
   if (sources?.length) q = q.in("lead_source", sources);
   if (import_ids?.length) q = q.in("import_id", import_ids);
   if (created_before) q = q.lte("created_at", created_before);
+  // Reply filter: the inner-joined temp_match embed (see select) keeps only leads
+  // with >=1 campaign_leads row in the list. It is one row per lead, so the
+  // count and paging stay per-lead even when a lead sits in several campaigns.
+  if (temperatures?.length) q = q.in("temp_match.lead_temperature", temperatures);
 
   if (search) {
     // Escape ilike wildcards so literal % / _ in the search text aren't
@@ -192,10 +197,13 @@ export async function GET(req: NextRequest) {
   const { data, error, count } = await q;
   if (error) return fail(500, "INTERNAL", error.message);
 
-  const leads = (data ?? []).map((l) => {
+  // data is loosely typed: the optional temp_match embed makes the select string dynamic.
+  const leads = ((data ?? []) as unknown as Record<string, unknown>[]).map((l) => {
     const cls = (l.campaign_leads ?? []) as { crm_status: string; created_at: string; campaigns: { id: string; name: string } | null }[];
+    const rest = { ...l };
+    delete rest.temp_match;
     return {
-      ...l,
+      ...rest,
       campaign_list: cls
         .filter((cl) => cl.campaigns)
         .map((cl) => ({ id: cl.campaigns!.id, name: cl.campaigns!.name, crm_status: cl.crm_status, added_at: cl.created_at })),

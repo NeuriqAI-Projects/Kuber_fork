@@ -88,6 +88,8 @@ type FilterState = {
   assignees: Set<string>;
   sources: Set<LeadSource>;
   batchLabels: Set<string>;
+  /** Reply temperature keys (hot | cold | ooo | unsubscribed); filtered by the server only. */
+  temperatures: Set<string>;
   createdFrom: Date | undefined;
   createdTo: Date | undefined;
 };
@@ -97,9 +99,18 @@ const EMPTY_FILTERS: FilterState = {
   assignees: new Set(),
   sources: new Set(),
   batchLabels: new Set(),
+  temperatures: new Set(),
   createdFrom: undefined,
   createdTo: undefined,
 };
+
+const TEMPERATURE_OPTIONS: DropdownOption<string>[] = [
+  { value: "hot", label: "Hot" },
+  { value: "cold", label: "Cold" },
+  { value: "ooo", label: "Out of office" },
+  { value: "unsubscribed", label: "Unsubscribed" },
+];
+const TEMPERATURE_KEYS = TEMPERATURE_OPTIONS.map((o) => o.value);
 
 function isFiltersEmpty(f: FilterState) {
   return (
@@ -107,6 +118,7 @@ function isFiltersEmpty(f: FilterState) {
     f.assignees.size === 0 &&
     f.sources.size === 0 &&
     f.batchLabels.size === 0 &&
+    f.temperatures.size === 0 &&
     !f.createdFrom &&
     !f.createdTo
   );
@@ -118,6 +130,7 @@ function activeFilterCount(f: FilterState) {
     (f.assignees.size > 0 ? 1 : 0) +
     (f.sources.size > 0 ? 1 : 0) +
     (f.batchLabels.size > 0 ? 1 : 0) +
+    (f.temperatures.size > 0 ? 1 : 0) +
     (f.createdFrom || f.createdTo ? 1 : 0)
   );
 }
@@ -359,6 +372,7 @@ function FiltersModal({
     assignees:   new Set(filters.assignees),
     sources:     new Set(filters.sources),
     batchLabels: new Set(filters.batchLabels),
+    temperatures: new Set(filters.temperatures),
     createdFrom: filters.createdFrom,
     createdTo:   filters.createdTo,
   });
@@ -377,7 +391,7 @@ function FiltersModal({
   return (
     <FilterModal
       onClose={onClose}
-      onClear={() => setDraft({ statuses: new Set(), assignees: new Set(), sources: new Set(), batchLabels: new Set(), createdFrom: undefined, createdTo: undefined })}
+      onClear={() => setDraft({ statuses: new Set(), assignees: new Set(), sources: new Set(), batchLabels: new Set(), temperatures: new Set(), createdFrom: undefined, createdTo: undefined })}
       onApply={() => { onChange(draft); onClose(); }}
     >
           <MultiSelectDropdown
@@ -419,6 +433,12 @@ function FiltersModal({
               onChange={(s) => setDraft((d) => ({ ...d, batchLabels: s }))}
             />
           )}
+          <MultiSelectDropdown
+            label="Reply"
+            options={TEMPERATURE_OPTIONS}
+            selected={draft.temperatures}
+            onChange={(s) => setDraft((d) => ({ ...d, temperatures: s }))}
+          />
           <DateRangePicker
             from={draft.createdFrom}
             to={draft.createdTo}
@@ -550,7 +570,9 @@ export default function LeadsPage() {
     const batchesParam   = searchParams.get("batches");
     const fromParam      = searchParams.get("from");
     const toParam        = searchParams.get("to");
+    const temperaturesParam = searchParams.get("temperatures");
     return {
+      temperatures: new Set((temperaturesParam ?? "").split(",").filter((t) => TEMPERATURE_KEYS.includes(t))),
       statuses:    statusesParam  ? new Set(statusesParam.split(",") as LeadStatus[]) : new Set(),
       assignees:   assigneesParam ? new Set(assigneesParam.split(","))               : new Set(),
       sources:     sourcesParam   ? new Set(sourcesParam.split(",")  as LeadSource[]) : new Set(),
@@ -618,6 +640,7 @@ export default function LeadsPage() {
     if (filters.assignees.size > 0)    params.set("assignees", [...filters.assignees].join(","));
     if (filters.sources.size  > 0)     params.set("sources",  [...filters.sources].join(","));
     if (filters.batchLabels.size > 0)  params.set("batches",  [...filters.batchLabels].join(","));
+    if (filters.temperatures.size > 0) params.set("temperatures", [...filters.temperatures].join(","));
     if (filters.createdFrom)          params.set("from", filters.createdFrom.toISOString().slice(0, 10));
     if (filters.createdTo)            params.set("to",   filters.createdTo.toISOString().slice(0, 10));
     if (scoredFilter.searchIds.length) params.set("sbatch",  scoredFilter.searchIds.join(","));
@@ -774,6 +797,7 @@ export default function LeadsPage() {
     if (filters.statuses.size > 0) f.statuses = [...filters.statuses].map((s) => DB_LEAD_STATUS[s] ?? s);
     if (filters.sources.size > 0) f.sources = [...filters.sources].map((s) => DB_LEAD_SOURCE[s] ?? s);
     if (batchIdsKey) f.import_ids = batchIdsKey.split(",");
+    if (filters.temperatures.size > 0) f.temperatures = [...filters.temperatures];
     if (filters.createdFrom) f.created_after = filters.createdFrom.toISOString();
     if (filters.createdTo) {
       const to = new Date(filters.createdTo);
@@ -1343,8 +1367,8 @@ export default function LeadsPage() {
                     <EmptyState
                       boxed={false}
                       icon={Users}
-                      title={searchQuery ? "No matches" : "No leads yet"}
-                      message={searchQuery ? `No leads match "${searchQuery}".` : "No leads yet. Click \"Add leads\" to get started."}
+                      title={searchQuery || leadFiltersOn ? "No matches" : "No leads yet"}
+                      message={searchQuery ? `No leads match "${searchQuery}".` : leadFiltersOn ? "No leads match these filters." : "No leads yet. Click \"Add leads\" to get started."}
                     />
                   </TableCell>
                 </TableRow>

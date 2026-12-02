@@ -288,6 +288,8 @@ export type LeadListFilters = {
   statuses?: string[];
   sources?: string[];
   import_ids?: string[];
+  /** Reply filter: hot | cold | ooo | unsubscribed. */
+  temperatures?: string[];
   created_after?: string;
   created_before?: string;
 };
@@ -303,6 +305,7 @@ export async function fetchLeads(token: string, params?: { limit?: number; page?
   if (params?.statuses?.length) qs.set("statuses", params.statuses.join(","));
   if (params?.sources?.length) qs.set("sources", params.sources.join(","));
   if (params?.import_ids?.length) qs.set("import_ids", params.import_ids.join(","));
+  if (params?.temperatures?.length) qs.set("temperatures", params.temperatures.join(","));
   if (params?.created_after) qs.set("created_after", params.created_after);
   if (params?.created_before) qs.set("created_before", params.created_before);
   if (params?.count) qs.set("count", params.count);
@@ -1668,25 +1671,6 @@ export async function fetchCampaignAttachments(token: string, campaignId: string
 /** Replace the campaign's files; unsent opening drafts get the new links. */
 export async function saveCampaignAttachments(token: string, campaignId: string, attachments: CampaignFile[]): Promise<{ attachments: CampaignFile[]; drafts_updated: number }> {
   return apiFetch(`/api/v1/campaigns/${campaignId}/attachments`, { method: "PUT", body: JSON.stringify({ attachments }) }, token);
-}
-
-// ─── Dashboard: the leads behind a temperature (Hot leads card, Reply temperature rows) ───
-
-export type TemperatureLeadRow = {
-  campaign_lead_id: string;
-  lead_id: string;
-  name: string;
-  organization: string | null;
-  campaign: string | null;
-  last_reply_at: string | null;
-};
-export type LeadTemperature = "hot" | "cold" | "ooo" | "unsubscribed";
-
-/** `scope` "all" = every lead of that temperature in the company, "mine" = only those of the member's own leads. */
-export async function fetchTemperatureLeads(
-  token: string, temperature: LeadTemperature, limit = 10,
-): Promise<{ leads: TemperatureLeadRow[]; total: number; scope: "all" | "mine" }> {
-  return apiFetch(`/api/v1/dashboard/temperature-leads?temperature=${temperature}&limit=${limit}`, {}, token);
 }
 
 // ─── Per-lead Attachment Override ──────────────────────────────────────────────
