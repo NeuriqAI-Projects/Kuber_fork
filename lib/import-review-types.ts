@@ -24,6 +24,8 @@ export const IMPORT_LIMITS = {
   maxEmailsPerCell: 10,
   /** Max entries in `choices`. */
   maxChoices: 5000,
+  /** Max "already in Kuber" leads listed to a manager in one report (= the bulk-assign id cap). */
+  maxExistingListed: 1000,
 } as const;
 
 /**
@@ -76,6 +78,25 @@ export type ImportPlan = {
 /** `name` is only ever set for members with leads:all. */
 export type ImportOwnerCount = { assigned_to: string | null; count: number; name?: string };
 
+/** A campaign a lead is in (a lead with at least one is LOCKED: it cannot be reassigned from the import report). */
+export type ExistingLeadCampaign = { id: string; name: string; status: string };
+
+/**
+ * One "already in Kuber" lead, listed to members with leads:all only (never to anyone else).
+ * `owner_name` = profile full_name, else email; null when unassigned.
+ */
+export type ExistingLead = {
+  id: string;
+  email: string;
+  name: string;
+  company: string;
+  assigned_to: string | null;
+  owner_name: string | null;
+  /** leads.status, e.g. "enriched" | "input_required" | "new". */
+  status: string;
+  campaigns: ExistingLeadCampaign[];
+};
+
 /** Response of POST /api/v1/leads/import-excel (direct mode). */
 export type ImportResult = {
   total_rows: number;
@@ -95,6 +116,12 @@ export type ImportResult = {
    * enforced on the server.
    */
   duplicate_owner_counts: ImportOwnerCount[];
+  /**
+   * The leads behind `skipped_duplicate_in_db`, in file order, capped at IMPORT_LIMITS.maxExistingListed.
+   * Present ONLY for members with leads:all (omitted entirely for everyone else, even when empty).
+   * `existing_leads.length < skipped_duplicate_in_db` means the list was cut.
+   */
+  existing_leads?: ExistingLead[];
 };
 
 /** Sheets with data that the import did not read (client side, from the workbook). */

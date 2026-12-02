@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logLeadEvents } from "@/lib/services/lead-events";
+import { getLockedLeadIds } from "@/lib/services/lead-campaign-lock";
 import { canonicalCountryList } from "@/lib/territory";
 import { allocateByTerritory, type Coverage } from "@/lib/services/territory-allocator";
 
@@ -138,8 +139,11 @@ export type AssignmentSummary = {
   newly_assigned: number;           // were unassigned (pool), now assigned
   reassigned: number;               // were assigned to someone else, now moved
   skipped_already_assigned: number; // left untouched because they were already assigned
+  skipped_in_campaign: number;      // in a campaign (skip_in_campaign on) → left alone; always present, 0 by default
   skipped_not_ready: number;        // still enriching (New) → can't be worked yet, left alone
-  unmatched: number;                // territory/RR: no eligible employee (or no country) → left in pool
+  moved_ids: string[];              // ids whose owner was actually written (always present, [] by default)
+  locked_ids: string[];             // ids dropped by the campaign lock (always present, [] by default)
+  unmatched: number;               // territory/RR: no eligible employee (or no country) → left in pool
   eligible_employee_count: number;  // distinct eligible employees available for this run
   excluded_offline: number;         // active employees skipped for being offline
   excluded_deactivated: number;     // deactivated employees (never eligible)
@@ -182,6 +186,8 @@ export async function bulkAssignByStrategy(
   strategy: AssignmentStrategy,
   assignedTo: string | null,
   skipAlreadyAssigned = false,
+  /** Leave every lead that is in a campaign untouched (re-checked here, at write time). */
+  opts: { skipInCampaign?: boolean } = {},
 ): Promise<AssignmentSummary> {
   const now = new Date().toISOString();
 
@@ -194,20 +200,37 @@ export async function bulkAssignByStrategy(
     if (error) throw new Error(error.message);
     rows.push(...((leads ?? []) as typeof rows));
   }
-  const exclusions = await getExclusionCounts(db);
+  // Locks are read in parallel with the exclusion counts: no extra round trip.
+  const [exclusions, locked] = await Promise.all([
+    getExclusionCounts(db),
+    opts.skipInCampaign ? getLockedLeadIds(db, rows.map((r) => r.id)) : null,
+  ]);
 
   const summary: AssignmentSummary = {
     total: rows.length,
     newly_assigned: 0,
     reassigned: 0,
     skipped_already_assigned: 0,
+    skipped_in_campaign: 0,
     skipped_not_ready: 0,
+    moved_ids: [],
+    locked_ids: [],
     unmatched: 0,
     eligible_employee_count: 0,
     excluded_offline: exclusions.excluded_offline,
     excluded_deactivated: exclusions.excluded_deactivated,
     manual_target_offline: false,
   };
+
+  // A lead in a campaign is never moved when skipInCampaign is on: dropped from `rows`
+  // before any strategy sees it, so it burns no round-robin slot either.
+  if (locked) {
+    const free = rows.filter((r) => !locked.has(r.id));
+    summary.skipped_in_campaign = rows.length - free.length;
+    summary.locked_ids = rows.filter((r) => locked.has(r.id)).map((r) => r.id);
+    rows.length = 0;
+    rows.push(...free);
+  }
 
   // Guard used by every strategy: block assigning a not-ready lead TO an
   // employee. `target` null (manual → pool) is always allowed.
@@ -226,6 +249,7 @@ export async function bulkAssignByStrategy(
   function applyAssignment(leadId: string, prior: string | null, next: string | null) {
     const ids = moves.get(next);
     if (ids) ids.push(leadId); else moves.set(next, [leadId]);
+    if (prior !== next) summary.moved_ids.push(leadId);
     if (next && !prior) {
       summary.newly_assigned++;
       events.push({ leadId, event: "assigned", detail: "Assigned to an employee", metadata: { assignee_id: next } });

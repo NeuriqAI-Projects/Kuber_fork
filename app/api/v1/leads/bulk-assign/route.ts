@@ -11,10 +11,11 @@ export const maxDuration = 60;
 // At most 1,000 ids per request (the Leads page selection; the assistant sends ≤ 500).
 // skip_already_assigned (spec §4): when true, leads that already have an owner
 // are left untouched — only pool/unassigned leads are processed.
+// skip_in_campaign: when true, leads in any campaign are left untouched (checked on the server).
 const BulkAssignSchema = z.discriminatedUnion("strategy", [
-  z.object({ strategy: z.literal("manual"), ids: z.array(dbId).min(1).max(1000), assigned_to: dbId.nullable(), skip_already_assigned: z.boolean().optional() }),
-  z.object({ strategy: z.literal("round_robin"), ids: z.array(dbId).min(1).max(1000), skip_already_assigned: z.boolean().optional() }),
-  z.object({ strategy: z.literal("territory"), ids: z.array(dbId).min(1).max(1000), skip_already_assigned: z.boolean().optional() }),
+  z.object({ strategy: z.literal("manual"), ids: z.array(dbId).min(1).max(1000), assigned_to: dbId.nullable(), skip_already_assigned: z.boolean().optional(), skip_in_campaign: z.boolean().optional() }),
+  z.object({ strategy: z.literal("round_robin"), ids: z.array(dbId).min(1).max(1000), skip_already_assigned: z.boolean().optional(), skip_in_campaign: z.boolean().optional() }),
+  z.object({ strategy: z.literal("territory"), ids: z.array(dbId).min(1).max(1000), skip_already_assigned: z.boolean().optional(), skip_in_campaign: z.boolean().optional() }),
 ]);
 
 export async function POST(req: NextRequest) {
@@ -45,6 +46,7 @@ export async function POST(req: NextRequest) {
       parsed.data.strategy,
       parsed.data.strategy === "manual" ? parsed.data.assigned_to : null,
       parsed.data.skip_already_assigned ?? false,
+      { skipInCampaign: parsed.data.skip_in_campaign ?? false },
     );
 
     // round-robin / territory with zero eligible employees is a hard failure —

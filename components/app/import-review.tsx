@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { ChoiceCard } from "@/components/ui/choice-card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ExistingLeadsPanel } from "@/components/app/import-existing";
+import { useAccess } from "@/lib/access-context";
+import type { Profile } from "@/lib/api-client";
 import { classifyImport, cleanEmailCell } from "@/lib/import-classify";
 import type {
   IgnoredSheet, ImportChoices, ImportMapping, ImportOwnerCount, ImportPlan, ImportResult, ImportRow, RowChoice,
@@ -210,16 +213,21 @@ function ownerLabel(o: ImportOwnerCount) {
 }
 
 export function ImportReport({
-  result, fileName, importedSheet, ignoredSheets, onDone, onReset,
+  result, fileName, importedSheet, ignoredSheets, employees, onChanged, onDone, onReset,
 }: {
   result: ImportResult;
   fileName: string;
   importedSheet: string;
   ignoredSheets: IgnoredSheet[];
+  /** Active lead owners for the reassign picker (only used when the server sent existing_leads). */
+  employees?: Profile[];
+  /** After a reassign: refresh the lists behind the report. */
+  onChanged?: () => void;
   onDone: () => void;
   onReset: () => void;
 }) {
   const r = result;
+  const { can } = useAccess();
   const owners = [...(r.duplicate_owner_counts ?? [])].sort((a, b) => b.count - a.count);
   const ownerText = owners.map((o) => `${ownerLabel(o)} ${o.count}`).join(", ");
   const someoneElse = owners.some((o) => o.assigned_to === "other");
@@ -279,6 +287,17 @@ export function ImportReport({
         </p>
       )}
       {sheetNote && <p className="text-xs text-muted-foreground">{sheetNote}</p>}
+
+      {/* Present only for members with leads:all (the server omits it for everyone else). */}
+      {!!r.existing_leads?.length && (
+        <ExistingLeadsPanel
+          leads={r.existing_leads}
+          total={r.skipped_duplicate_in_db}
+          canAssign={can("leads:assign")}
+          employees={employees ?? []}
+          onChanged={onChanged}
+        />
+      )}
 
       <div className="flex gap-2">
         <Button onClick={onDone}>Done</Button>

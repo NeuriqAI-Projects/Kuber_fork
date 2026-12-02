@@ -11,7 +11,8 @@ import { ensureSplitNames } from "@/lib/utils/person-name";
 import { dbForUser } from "@/lib/supabase/scoped";
 import { hideOwners, withOwnerNames, type OwnerCount } from "@/lib/import-duplicates";
 import { classifyImport, cellString } from "@/lib/import-classify";
-import { IMPORT_LIMITS, type ImportChoices, type ImportResult } from "@/lib/import-review-types";
+import { IMPORT_LIMITS, type ExistingLead, type ImportChoices, type ImportResult } from "@/lib/import-review-types";
+import { capExisting, getLockedLeadIds } from "@/lib/services/lead-campaign-lock";
 
 export const maxDuration = 300;
 
@@ -41,6 +42,11 @@ function sanitizeCountry(raw: string | undefined): string | undefined {
 }
 
 type Db = ReturnType<typeof import("@/lib/supabase/admin").createAdminClient>;
+/** An "already in Kuber" lead as read by the duplicate look-up (file order is kept by the caller). */
+type ExistingRow = {
+  id: string; email: string; status: string | null; first_name: string | null; last_name: string | null;
+  organization_id: string | null; assigned_to: string | null;
+};
 /** Thrown before anything is written, so the empty import batch can be removed. */
 class PreInsertError extends Error {}
 
@@ -73,7 +79,7 @@ async function processRows(
   assignNow = false,
   /** The user's review decisions. Untrusted: classifyImport re-validates every entry. */
   choices?: ImportChoices,
-): Promise<{ result: ImportResult; ownerCounts: OwnerCount[] }> {
+): Promise<{ result: ImportResult; ownerCounts: OwnerCount[]; existing: ExistingRow[] }> {
   const orgNameCol = mapping["organization_name"];
   const orgDomainCol = mapping["organization_domain"];
   const titleCol = mapping["title"];
@@ -110,33 +116,37 @@ async function processRows(
   // (leads_company_lower_email_active_uidx) only covers live rows. They DO still hold
   // their apollo_id (uq_leads_company_apollo is not partial), so a re-imported email
   // gets a fresh suffix below. One query serves both: no is_deleted filter, split here.
-  const existingOwners = new Map<string, string | null>();
+  const existingRows = new Map<string, ExistingRow>();
   const softDeleted = new Set<string>();
   const chunks: string[][] = [];
   for (let i = 0; i < validRows.length; i += LOOKUP_CHUNK) chunks.push(validRows.slice(i, i + LOOKUP_CHUNK).map((r) => r.email));
   const lookups = await Promise.all(chunks.map((chunk) =>
-    db.from("leads").select("email, assigned_to, is_deleted").in("email", chunk)));
+    db.from("leads").select("id, email, status, first_name, last_name, organization_id, assigned_to, is_deleted").in("email", chunk)));
   for (const { data, error } of lookups) {
     // A failed look-up must not fall through to insert: a 23505 would drop a whole chunk silently.
     if (error) throw new PreInsertError(`Duplicate check failed: ${error.message}`);
     (data ?? []).forEach((r) => {
       if (r.is_deleted) softDeleted.add(r.email);
-      else existingOwners.set(r.email, r.assigned_to as string | null);
+      else existingRows.set(r.email, r as unknown as ExistingRow);
     });
   }
 
   // Uncapped "who owns how many". Names / hiding happen in the POST handler.
   const ownerCounts = new Map<string | null, number>();
+  const existing: ExistingRow[] = []; // file order
   const toInsert = validRows.filter((r) => {
-    if (!existingOwners.has(r.email)) return true;
+    const ex = existingRows.get(r.email);
+    if (!ex) return true;
     skippedDuplicateInDb++;
-    const owner = existingOwners.get(r.email) ?? null;
+    existing.push(ex);
+    const owner = ex.assigned_to ?? null;
     ownerCounts.set(owner, (ownerCounts.get(owner) ?? 0) + 1);
     return false;
   });
   const duplicateOwnerCounts: OwnerCount[] = [...ownerCounts].map(([assigned_to, count]) => ({ assigned_to, count }));
   const finish = () => ({
     ownerCounts: duplicateOwnerCounts,
+    existing,
     result: {
       total_rows: plan.totalRows,
       inserted: insertedCount,
@@ -298,12 +308,50 @@ async function ownersFor(
   user: { id: string; member: Parameters<typeof canSeeAll>[0] },
   db: Db,
   counts: OwnerCount[],
-): Promise<OwnerCount[]> {
-  if (!canSeeAll(user.member, "leads")) return hideOwners(counts, user.id);
+): Promise<{ owners: OwnerCount[]; profiles: Map<string, { full_name?: string | null; email?: string | null }> }> {
+  const profiles = new Map<string, { full_name?: string | null; email?: string | null }>();
+  if (!canSeeAll(user.member, "leads")) return { owners: hideOwners(counts, user.id), profiles };
   const ids = counts.map((c) => c.assigned_to).filter((x): x is string => !!x);
-  if (ids.length === 0) return counts;
+  if (ids.length === 0) return { owners: counts, profiles };
   const { data } = await db.from("profiles").select("id, full_name, email").in("id", ids);
-  return withOwnerNames(counts, new Map((data ?? []).map((p) => [p.id as string, p])));
+  for (const p of data ?? []) profiles.set(p.id as string, p);
+  return { owners: withOwnerNames(counts, profiles), profiles };
+}
+
+/** leads:all only: the leads behind "already in Kuber", with owner, campaigns and company.
+ *  One parallel batch (locks + org names) after the list is capped. Never throws: the import is already saved. */
+async function buildExistingLeads(
+  db: Db, existing: ExistingRow[], profilesP: Promise<Map<string, { full_name?: string | null; email?: string | null }>>,
+): Promise<ExistingLead[] | undefined> {
+  try {
+    const rows = capExisting(existing, IMPORT_LIMITS.maxExistingListed);
+    const orgIds = [...new Set(rows.map((r) => r.organization_id).filter((x): x is string => !!x))];
+    const orgChunks: string[][] = [];
+    for (let i = 0; i < orgIds.length; i += 100) orgChunks.push(orgIds.slice(i, i + 100));
+    const [locks, orgRes, profiles] = await Promise.all([
+      getLockedLeadIds(db, rows.map((r) => r.id)),
+      Promise.all(orgChunks.map((c) => db.from("organizations").select("id, name").in("id", c))),
+      profilesP,
+    ]);
+    const orgName = new Map<string, string>();
+    for (const { data } of orgRes) for (const o of data ?? []) if (o.name) orgName.set(o.id as string, o.name as string);
+    return rows.map((r) => {
+      const p = r.assigned_to ? profiles.get(r.assigned_to) : undefined;
+      return {
+        id: r.id,
+        email: r.email,
+        name: [r.first_name, r.last_name].filter(Boolean).join(" "),
+        company: (r.organization_id && orgName.get(r.organization_id)) || "",
+        assigned_to: r.assigned_to,
+        owner_name: p?.full_name || p?.email || null,
+        status: r.status ?? "",
+        campaigns: locks.get(r.id) ?? [],
+      };
+    });
+  } catch (e) {
+    console.error("[import-excel] existing_leads failed", (e as Error).message);
+    return undefined;
+  }
 }
 
 async function runImport(
@@ -318,10 +366,17 @@ async function runImport(
     .select("id").single();
   const importId = importRow?.id ?? null;
   try {
-    const { result, ownerCounts } = await processRows(rows, mapping, user.id, db, importId, assigned_to, assignment_strategy ?? undefined, ownImport, choices);
+    const { result, ownerCounts, existing } = await processRows(rows, mapping, user.id, db, importId, assigned_to, assignment_strategy ?? undefined, ownImport, choices);
     await finishImport(db, importId, result.inserted);
     if (result.inserted > 0) triggerScrape(req);
-    return ok({ ...result, duplicate_owner_counts: await ownersFor(user, db, ownerCounts) });
+    // Only leads:all members get the list; for everyone else the key is not even present.
+    // Profiles, locks and org names are fetched in parallel (one round trip).
+    const ownersP = ownersFor(user, db, ownerCounts);
+    const listP = canSeeAll(user.member, "leads") && existing.length > 0
+      ? buildExistingLeads(db, existing, ownersP.then((o) => o.profiles)) : undefined;
+    const { owners } = await ownersP;
+    const existing_leads = await listP;
+    return ok({ ...result, duplicate_owner_counts: owners, ...(existing_leads ? { existing_leads } : {}) });
   } catch (e) {
     if (e instanceof PreInsertError) await finishImport(db, importId, 0); // nothing saved: no empty batch left behind
     return fail(500, "IMPORT_FAILED", (e as Error).message);

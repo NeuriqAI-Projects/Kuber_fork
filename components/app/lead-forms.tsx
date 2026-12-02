@@ -1377,6 +1377,8 @@ export function ExcelForm({ onImported, onDone }: { onImported: (n: number) => v
         fileName={fileName}
         importedSheet={sheetName}
         ignoredSheets={ignoredSheets}
+        employees={employees}
+        onChanged={() => onImported(0)}
         onDone={onDone}
         onReset={reset}
       />

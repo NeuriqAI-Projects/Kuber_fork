@@ -812,7 +812,10 @@ export type AssignmentSummary = {
   newly_assigned: number;
   reassigned: number;
   skipped_already_assigned: number;
+  skipped_in_campaign: number;
   skipped_not_ready: number;
+  moved_ids: string[];
+  locked_ids: string[];
   unmatched: number;
   eligible_employee_count: number;
   excluded_offline: number;
@@ -826,10 +829,12 @@ export async function bulkAssignLeads(
   strategy: BulkAssignStrategy,
   assignedTo?: string | null,
   skipAlreadyAssigned = false,
+  skipInCampaign = false,
 ): Promise<AssignmentSummary> {
+  const flags = { skip_already_assigned: skipAlreadyAssigned, ...(skipInCampaign ? { skip_in_campaign: true } : {}) };
   const body = strategy === "manual"
-    ? { strategy, ids, assigned_to: assignedTo ?? null, skip_already_assigned: skipAlreadyAssigned }
-    : { strategy, ids, skip_already_assigned: skipAlreadyAssigned };
+    ? { strategy, ids, assigned_to: assignedTo ?? null, ...flags }
+    : { strategy, ids, ...flags };
   return apiFetch("/api/v1/leads/bulk-assign", { method: "POST", body: JSON.stringify(body) }, token);
 }
 
