@@ -25,7 +25,6 @@ export const LAB_MODELS = [
   "google/gemini-3.5-flash-lite",
   "deepseek/deepseek-v3.2",
   "openai/gpt-5.6-luna",
-  "google/gemini-2.5-flash",
   "google/gemini-2.5-flash-lite",
   "qwen/qwen3-14b",
   "openai/gpt-oss-120b",
