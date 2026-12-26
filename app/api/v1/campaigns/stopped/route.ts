@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/api-auth";
-import { getAccessibleCampaignIds, campaignsEditableByEmployee } from "@/lib/auth/scope";
+import { getAccessibleCampaignIds } from "@/lib/auth/scope";
 import { canSeeAll } from "@/lib/auth/scopes";
 import { ok, fail } from "@/lib/api-response";
 import { dbForUser } from "@/lib/supabase/scoped";
@@ -21,13 +21,16 @@ export async function GET(req: NextRequest) {
 
   const db = dbForUser(user);
   try {
-    let campaigns = await loadStoppedCampaigns(db, await getAccessibleCampaignIds(db, user));
-    // Same rule as POST /resume (assertCampaignSettingsAccess): without
-    // campaigns:all, only campaigns no teammate has leads in.
-    if (!canSeeAll(user.member, "campaigns") && campaigns.length) {
-      const editable = await campaignsEditableByEmployee(db, user.id, campaigns.map((c) => c.id));
-      campaigns = campaigns.filter((c) => editable.has(c.id));
+    let ids = await getAccessibleCampaignIds(db, user);
+    // Owner / managers see every campaign; anyone else only the ones they
+    // created (assertCampaignResumeAccess).
+    if (!canSeeAll(user.member, "campaigns")) {
+      const { data: mine, error } = await db.from("campaigns").select("id").eq("created_by", user.id).eq("is_deleted", false);
+      if (error) throw new Error(error.message);
+      const own = new Set((mine ?? []).map((c) => c.id as string));
+      ids = ids.filter((id) => own.has(id));
     }
+    const campaigns = await loadStoppedCampaigns(db, ids);
     const body: StoppedCampaignsResponse = { campaigns, lastSyncedAt: await lastInstantlySyncAt(db) };
     return ok(body);
   } catch (err) {

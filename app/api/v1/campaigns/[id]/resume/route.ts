@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/api-auth";
-import { assertCampaignSettingsAccess } from "@/lib/auth/scope";
+import { assertCampaignResumeAccess, assertCampaignSettingsAccess } from "@/lib/auth/scope";
 import { ok, fail } from "@/lib/api-response";
 import { resumeCampaign } from "@/lib/services/campaign-lifecycle";
 import { dbForUser } from "@/lib/supabase/scoped";
@@ -14,7 +14,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   const db = dbForUser(user);
   // Every lead's sending (resume also releases a hold someone else placed): shared-campaign rule.
-  try { await assertCampaignSettingsAccess(db, user, id); } catch (r) { return r as Response; }
+  // The campaign's creator may also resume it (the Review & resume popup).
+  try { await assertCampaignSettingsAccess(db, user, id); } catch (r) {
+    try { await assertCampaignResumeAccess(db, user, id); } catch { return r as Response; }
+  }
 
   try {
     const result = await resumeCampaign(db, id);

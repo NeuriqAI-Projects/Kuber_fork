@@ -199,6 +199,17 @@ export async function assertCampaignSettingsAccess(
 }
 
 /**
+ * Resuming a stopped campaign (Fix & resume, the Review & resume popup): someone
+ * who sees all campaigns (owner, managers) or the person who created it, even
+ * when teammates' leads are in it. Asked for by the client on 26 Dec 2026.
+ */
+export async function assertCampaignResumeAccess(db: Db, user: AuthedUser, campaignId: string): Promise<void> {
+  const row = await assertCampaignAccess(db, user, campaignId);
+  if (canSeeAll(user.member, "campaigns") || row.created_by === user.id) return;
+  throw fail(403, "FORBIDDEN", "Only a manager or the person who created this campaign can resume it.");
+}
+
+/**
  * Throws a 404 unless the caller may act on ONE lead inside a campaign: the
  * campaign_lead exists and (without campaigns:all) its lead is assigned to them.
  * For per-lead actions in shared campaigns (approve, follow-up, kanban status,

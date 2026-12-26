@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireScope } from "@/lib/auth/api-auth";
-import { assertCampaignSettingsAccess } from "@/lib/auth/scope";
+import { assertCampaignResumeAccess } from "@/lib/auth/scope";
 import { ok, fail } from "@/lib/api-response";
 import { dbForUser } from "@/lib/supabase/scoped";
 import { fixAndResumeCampaign } from "@/lib/services/campaign-health";
@@ -18,8 +18,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!parsed.success) return fail(400, "VALIDATION_ERROR", "Invalid request", parsed.error.flatten());
   const { id } = await params;
   const db = dbForUser(user);
-  // Same shared-campaign rule as POST /resume.
-  try { await assertCampaignSettingsAccess(db, user, id); } catch (r) { return r as Response; }
+  // Owner / managers, or the campaign's creator.
+  try { await assertCampaignResumeAccess(db, user, id); } catch (r) { return r as Response; }
 
   try {
     const result = await fixAndResumeCampaign(db, id, parsed.data.remove_risky, user.id);

@@ -3572,7 +3572,7 @@ export function CampaignDetail({
 
       {/* ── Blocked banner: Instantly stopped a part by itself (bounces,
           broken mailbox) while the campaign still reads Live. */}
-      {canSend && sharedOk && campaign.status === "Live" && !heldAt && !!campaign.blockedParts?.length && (
+      {canSend && (seesAll("campaigns") || campaign.createdBy === appSession?.user.id) && campaign.status === "Live" && !heldAt && !!campaign.blockedParts?.length && (
         <div className="shrink-0 flex items-center gap-2.5 flex-wrap border-b border-red-200 bg-red-50 px-6 py-2 dark:border-red-500/30 dark:bg-red-500/10">
           <AlertTriangle className="size-4 shrink-0 text-red-700 dark:text-red-400" />
           <p className="text-[13px] font-medium text-red-800 dark:text-red-300">

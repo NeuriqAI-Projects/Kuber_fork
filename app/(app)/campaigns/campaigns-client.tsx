@@ -113,9 +113,11 @@ export function CampaignsClient() {
   // Same reach rule as the row buttons: campaign-wide actions on a campaign
   // shared with a teammate's leads need campaigns:all.
   const canSendFor = (c: Campaign) => (seesAll("campaigns") || c.canEditSettings === true) && can("campaigns:send");
+  // Resuming a stopped campaign: owner / managers, or the person who created it.
+  const canResumeFor = (c: Campaign) => can("campaigns:send") && (seesAll("campaigns") || c.createdBy === session?.user.id);
   const isBlocked = (c: Campaign) => c.status === "Live" && !c.sendingHeldAt && (c.blockedParts?.length ?? 0) > 0;
-  const blockedCount = list.filter((c) => isBlocked(c) && canSendFor(c)).length;
-  const pausedCount = list.filter((c) => !isBlocked(c) && c.status === "Paused" && canSendFor(c)).length;
+  const blockedCount = list.filter((c) => isBlocked(c) && canResumeFor(c)).length;
+  const pausedCount = list.filter((c) => !isBlocked(c) && c.status === "Paused" && canResumeFor(c)).length;
   const stoppedCount = blockedCount + pausedCount;
 
   async function handleResume(c: Campaign) {
@@ -341,7 +343,7 @@ export function CampaignsClient() {
                             <Pause className="size-3.5" />
                           </Button>
                         )}
-                        {canSend && blocked && (
+                        {canResumeFor(c) && blocked && (
                           <Button
                             type="button" variant="ghost" size="icon-sm"
                             title="Fix & resume"
@@ -351,7 +353,7 @@ export function CampaignsClient() {
                             <Play className="size-3.5" />
                           </Button>
                         )}
-                        {canSend && !blocked && c.status === "Paused" && (
+                        {(canSend || canResumeFor(c)) && !blocked && c.status === "Paused" && (
                           <Button
                             type="button" variant="ghost" size="icon-sm"
                             title="Resume campaign"
