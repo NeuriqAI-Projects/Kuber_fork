@@ -261,24 +261,37 @@ async function callOpenRouter(secret: string, model: string, opts: CompletionOpt
 
 // ── OpenAI-compatible (OpenAI itself, Mistral, Groq all share this shape) ──
 async function callOpenAICompatible(baseUrl: string, providerLabel: string, secret: string, model: string, opts: CompletionOpts): Promise<LlmCallResult> {
-  const res = await fetchWithRetry("llm", baseUrl, {
+  const body: Record<string, unknown> = {
+    model,
+    // Newer OpenAI model families (o1/o3, gpt-5.x) reject the legacy
+    // `max_tokens` field outright (HTTP 400) — confirmed live against
+    // gpt-5.4-mini. `max_completion_tokens` works across old and new
+    // chat-completions models on all three OpenAI-compatible providers.
+    max_completion_tokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
+    temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
+    response_format: { type: "json_object" },
+    messages: [
+      { role: "system", content: opts.system },
+      { role: "user", content: opts.user },
+    ],
+  };
+  const send = () => fetchWithRetry("llm", baseUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
-    body: JSON.stringify({
-      model,
-      // Newer OpenAI model families (o1/o3, gpt-5.x) reject the legacy
-      // `max_tokens` field outright (HTTP 400) — confirmed live against
-      // gpt-5.4-mini. `max_completion_tokens` works across old and new
-      // chat-completions models on all three OpenAI-compatible providers.
-      max_completion_tokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
-      temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: opts.system },
-        { role: "user", content: opts.user },
-      ],
-    }),
+    body: JSON.stringify(body),
   });
+  let res = await send();
+  // gpt-6-luna, gpt-5.6-luna, gpt-6.1-sol (checked live 26 Dec 2026) accept only
+  // the default temperature and 400 on 0.2 — gpt-5.4-mini still takes it. The
+  // refused call is free, so retry once without it rather than keep a model
+  // list that goes stale with every release. These models then run at their
+  // default (1.0), i.e. more varied wording than the 0.2 tuned above.
+  if (res.status === 400) {
+    const text = await res.text();
+    if (!/temperature/i.test(text)) throwHttpError(providerLabel, res.status, text);
+    delete body.temperature;
+    res = await send();
+  }
   if (!res.ok) throwHttpError(providerLabel, res.status, await res.text());
   const data = await res.json();
   return { json: await parseJsonResponse(extractOpenAIStyleContent(data)), usage: extractOpenAIStyleUsage(data) };
