@@ -10,14 +10,17 @@ import { isOwnUploadPath } from "@/lib/services/attachment-upload";
 import { canSeeAll } from "@/lib/auth/scopes";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { blockedParts, syncInstantlyStatusesIfStale } from "@/lib/services/campaign-health";
-import { instantlyStopReason, type BlockedPartSummary } from "@/lib/campaign-health";
+import { campaignsWithBlockedInfo, instantlyStopReason, type BlockedPartSummary } from "@/lib/campaign-health";
 
 export const maxDuration = 60;
 
 /** Adds `blocked_parts` (the parts Instantly stopped) to each campaign row. A
- *  failed read just shows no Blocked pill rather than breaking the list. */
-async function withBlockedParts<T extends Record<string, unknown>>(db: ReturnType<typeof dbForUser>, rows: T[]) {
-  const parts = await blockedParts(db, rows.map((r) => r.id as string)).catch(() => []);
+ *  failed read just shows no Blocked pill rather than breaking the list.
+ *  `creatorId`: without campaigns:all only the campaigns this member created
+ *  get it — the others can't resume them, so the info would only be noise. */
+async function withBlockedParts<T extends Record<string, unknown>>(db: ReturnType<typeof dbForUser>, rows: T[], creatorId?: string) {
+  const eligible = campaignsWithBlockedInfo(rows, creatorId);
+  const parts = eligible.length ? await blockedParts(db, eligible.map((r) => r.id as string)).catch(() => []) : [];
   const byCampaign = new Map<string, BlockedPartSummary[]>();
   for (const p of parts) {
     const list = byCampaign.get(p.campaign_id) ?? [];
@@ -71,7 +74,7 @@ export async function GET(req: NextRequest) {
             cold_count: s.cold_count,
             can_edit_settings: s.can_edit_settings,
           };
-        })),
+        }), user.id),
       });
     }
 
@@ -136,7 +139,7 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return ok({ campaigns: await withBlockedParts(db, scoped) });
+    return ok({ campaigns: await withBlockedParts(db, scoped, user.id) });
   }
 
   const { data, error } = await db

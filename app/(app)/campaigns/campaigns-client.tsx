@@ -270,7 +270,7 @@ export function CampaignsClient() {
                 const canSend = canSendFor(c);
                 const blocked = isBlocked(c);
                 const parts = c.blockedParts ?? [];
-                const warnBounces = !blocked && c.status === "Live" && bounceWarning(c.bounced, c.delivered);
+                const warnBounces = !blocked && c.status === "Live" && canResumeFor(c) && bounceWarning(c.bounced, c.delivered);
                 return (
                   <TableRow
                     key={c.id}

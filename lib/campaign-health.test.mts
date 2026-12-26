@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  campaignsWithBlockedInfo,
   isBlockedStatus, instantlyStopReason, bounceRatePct, bounceWarning, countPart, isRiskyUnmailed, statusChanges,
   type PartLeadRow,
 } from "./campaign-health.ts";
@@ -50,4 +51,14 @@ test("statusChanges groups changed rows, skips unchanged and unknown", () => {
     { id: "4", instantly_campaign_id: "gone", instantly_status: 1 },
   ], remote);
   assert.deepEqual([...out], [[-2, ["1", "3"]]]);
+});
+
+test("Blocked info: everyone with campaigns:all, otherwise only the creator", () => {
+  const rows = [{ id: "a", created_by: "employeeA" }, { id: "b", created_by: "employeeB" }, { id: "c", created_by: null }];
+  // Manager / owner (campaigns:all): no creator filter.
+  assert.deepEqual(campaignsWithBlockedInfo(rows).map((r) => r.id), ["a", "b", "c"]);
+  // Employee B sees a's campaign (has leads in it) but gets no Blocked info for it.
+  assert.deepEqual(campaignsWithBlockedInfo(rows, "employeeB").map((r) => r.id), ["b"]);
+  assert.deepEqual(campaignsWithBlockedInfo(rows, "employeeA").map((r) => r.id), ["a"]);
+  assert.deepEqual(campaignsWithBlockedInfo(rows, "nobody"), []);
 });

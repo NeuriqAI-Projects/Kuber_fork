@@ -56,6 +56,13 @@ export function bounceWarning(bounced: number, mailed: number): boolean {
   return mailed >= BOUNCE_WARN_MIN_MAILED && bounced / mailed > BOUNCE_WARN_RATE;
 }
 
+/** Campaigns whose Blocked info a member gets: all of them with campaigns:all
+ *  (creatorId undefined), else only the ones they created — the others can't
+ *  resume them, so showing it would only be noise. */
+export function campaignsWithBlockedInfo<T extends { created_by?: unknown }>(rows: T[], creatorId?: string): T[] {
+  return creatorId ? rows.filter((r) => r.created_by === creatorId) : rows;
+}
+
 /** One blocked country part, as the campaigns list carries it (`blocked_parts`). */
 export type BlockedPartSummary = {
   country: string | null;
