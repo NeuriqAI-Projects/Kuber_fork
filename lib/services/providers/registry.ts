@@ -32,7 +32,7 @@ export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
   openai: {
     id: "openai", category: "llm", label: "OpenAI",
     modelInputMode: "dropdown",
-    modelOptions: ["gpt-6.1-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.4-mini", "gpt-4o-mini"],
+    modelOptions: ["gpt-6.1-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.6-luna", "gpt-5.4-mini", "gpt-4o-mini"],
     defaultModel: "gpt-4o-mini",
   },
   anthropic: {
@@ -175,6 +175,15 @@ const DEFAULT_MAX_TOKENS = 2048;
 // as a mass mailing to anyone who receives two of them.
 const DEFAULT_TEMPERATURE = 0.2;
 
+/** OpenAI's GPT-5.6 and GPT-6 families (luna, sol, terra, astra) accept only
+ *  their default temperature — checked live 26 Dec 2026: gpt-6-luna,
+ *  gpt-5.6-luna and gpt-6.1-sol 400 on 0.2, gpt-5.4-mini still takes it. They
+ *  run at their own default instead, by choice: no temperature is sent at all.
+ *  Takes OpenRouter ids too ("openai/gpt-6-luna"). */
+export function openaiDefaultTemperatureOnly(model: string): boolean {
+  return /^(openai\/)?gpt-(5\.[6-9]|[6-9])/i.test(model.trim());
+}
+
 async function parseJsonResponse(text: string): Promise<object> {
   if (!text.trim()) throw new Error("Empty LLM response");
   let cleaned = text.trim();
@@ -236,7 +245,7 @@ async function callOpenRouter(secret: string, model: string, opts: CompletionOpt
   const payload: Record<string, unknown> = {
     model,
     max_tokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
-    temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
+    ...(openaiDefaultTemperatureOnly(model) ? {} : { temperature: opts.temperature ?? DEFAULT_TEMPERATURE }),
     messages: [
       { role: "system", content: opts.system },
       { role: "user", content: opts.user },
@@ -268,7 +277,7 @@ async function callOpenAICompatible(baseUrl: string, providerLabel: string, secr
     // gpt-5.4-mini. `max_completion_tokens` works across old and new
     // chat-completions models on all three OpenAI-compatible providers.
     max_completion_tokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
-    temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
+    ...(openaiDefaultTemperatureOnly(model) ? {} : { temperature: opts.temperature ?? DEFAULT_TEMPERATURE }),
     response_format: { type: "json_object" },
     messages: [
       { role: "system", content: opts.system },
@@ -281,12 +290,9 @@ async function callOpenAICompatible(baseUrl: string, providerLabel: string, secr
     body: JSON.stringify(body),
   });
   let res = await send();
-  // gpt-6-luna, gpt-5.6-luna, gpt-6.1-sol (checked live 26 Dec 2026) accept only
-  // the default temperature and 400 on 0.2 — gpt-5.4-mini still takes it. The
-  // refused call is free, so retry once without it rather than keep a model
-  // list that goes stale with every release. These models then run at their
-  // default (1.0), i.e. more varied wording than the 0.2 tuned above.
-  if (res.status === 400) {
+  // Safety net for a model openaiDefaultTemperatureOnly doesn't know yet: if it
+  // refuses the temperature, retry once without it. The refused call is free.
+  if (res.status === 400 && "temperature" in body) {
     const text = await res.text();
     if (!/temperature/i.test(text)) throwHttpError(providerLabel, res.status, text);
     delete body.temperature;

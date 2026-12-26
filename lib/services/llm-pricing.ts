@@ -55,6 +55,8 @@ const PRICES: Record<string, Price> = {
   "gpt-6-sol":   [2, 10],
   "gpt-6-luna":  [0.1, 0.5],
   "gpt-6-astra": [10, 50],
+  "gpt-5.6-luna": [0.2, 1.2],
+  "gpt-5.4-mini": [0.75, 4.5],
   "gpt-4o":      [2.5, 10],
   "gpt-4o-mini": [0.15, 0.6],
 };
