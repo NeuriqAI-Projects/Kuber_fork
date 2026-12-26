@@ -10,6 +10,7 @@ import { mapDbCampaign as mapDbCampaignFull } from "@/lib/mappers";
 import { queryCache } from "@/lib/query-cache";
 import { everyWhileVisible } from "@/lib/utils";
 import type { ImportChoices, ImportResult } from "@/lib/import-review-types";
+import type { FixResumeBody, FixResumeResult, StoppedCampaignsResponse } from "@/lib/campaign-health";
 
 // ─── Token helper ─────────────────────────────────────────────────────────────
 
@@ -848,6 +849,17 @@ export async function pauseCampaign(token: string, id: string): Promise<{ paused
 
 export async function resumeCampaign(token: string, id: string): Promise<{ resumed: number; errors: string[] }> {
   return apiFetch(`/api/v1/campaigns/${id}/resume`, { method: "POST" }, token);
+}
+
+/** Campaigns that stopped sending: blocked by Instantly, or paused in Kuber. */
+export async function getStoppedCampaigns(token: string, opts: { refresh?: boolean } = {}): Promise<StoppedCampaignsResponse> {
+  return apiFetch(`/api/v1/campaigns/stopped${opts.refresh ? "?refresh=1" : ""}`, {}, token);
+}
+
+/** Re-activate a campaign's blocked parts, optionally removing risky never-mailed leads first. */
+export async function fixResumeCampaign(token: string, id: string, removeRisky: boolean): Promise<FixResumeResult> {
+  const body: FixResumeBody = { remove_risky: removeRisky };
+  return apiFetch(`/api/v1/campaigns/${id}/fix-resume`, { method: "POST", body: JSON.stringify(body) }, token);
 }
 
 /**

@@ -317,6 +317,23 @@ export async function pauseInstantlyCampaign(instantlyCampaignId: string): Promi
   await iJson<unknown>(res);
 }
 
+/** Status code of every campaign in the workspace, by Instantly id. One list
+ *  call per 100 campaigns (~3 today) instead of one GET per sub-campaign. */
+export async function listInstantlyCampaignStatuses(): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  let after: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const qs = new URLSearchParams({ limit: "100" });
+    if (after) qs.set("starting_after", after);
+    const res = await ifetch(`${BASE}/campaigns?${qs.toString()}`, { headers: await authOnly() });
+    const data = await iJson<{ items?: Array<{ id: string; status: number }>; next_starting_after?: string | null }>(res);
+    for (const c of data.items ?? []) if (typeof c.status === "number") out.set(c.id, c.status);
+    after = data.next_starting_after ?? null;
+    if (!after || !data.items?.length) break;
+  }
+  return out;
+}
+
 /** Permanently delete a campaign from Instantly. 404 = already gone (idempotent). */
 export async function deleteInstantlyCampaign(instantlyCampaignId: string): Promise<void> {
   const res = await ifetch(`${BASE}/campaigns/${instantlyCampaignId}`, {

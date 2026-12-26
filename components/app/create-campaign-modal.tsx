@@ -24,6 +24,7 @@ import { supabase } from "@/lib/supabase";
 import { useAccess } from "@/lib/access-context";
 import { activeLeadOwners } from "@/lib/lead-owners";
 import { cumulativeDays, dayLabel, MAX_FOLLOWUP_STEPS } from "@/lib/followup-schedule-preview";
+import type { BlockedPartSummary } from "@/lib/campaign-health";
 
 export type Campaign = {
   id: string;
@@ -62,6 +63,8 @@ export type Campaign = {
    * (docs/notes/EDGE_CASES.md §2.10).
    */
   canEditSettings?: boolean;
+  /** Country parts Instantly stopped by itself (bounces, broken mailbox). Empty = sending. */
+  blockedParts?: BlockedPartSummary[];
 };
 
 function DayPill({ day, active, onClick }: { day: string; active: boolean; onClick: () => void }) {

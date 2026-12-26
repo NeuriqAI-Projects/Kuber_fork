@@ -1,6 +1,7 @@
 import type { Lead, LeadStatus, LeadScore, LeadSource, EnrichmentStage } from "@/lib/leads";
 import type { Campaign } from "@/components/app/create-campaign-modal";
 import { campaignOutcomes } from "@/lib/campaign-status";
+import type { BlockedPartSummary } from "@/lib/campaign-health";
 
 // ─── DB → frontend status maps ───────────────────────────────────────────────
 
@@ -85,6 +86,8 @@ export interface DbCampaign {
   sending_held_at?: string | null;
   /** Server's verdict on whether the caller may edit Options/Sequences (docs/notes/EDGE_CASES.md §2.10). */
   can_edit_settings?: boolean;
+  /** Parts Instantly stopped by itself (GET /api/v1/campaigns). */
+  blocked_parts?: BlockedPartSummary[];
 }
 
 // ─── Mapper functions ─────────────────────────────────────────────────────────
@@ -159,5 +162,6 @@ export function mapDbCampaign(c: DbCampaign): Campaign {
     // Absent (an older payload) means "not allowed" — never assume edit rights
     // the server did not grant.
     canEditSettings: c.can_edit_settings === true,
+    blockedParts: c.blocked_parts ?? [],
   };
 }

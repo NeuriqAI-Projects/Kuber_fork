@@ -12,13 +12,15 @@ import {
 } from "@/lib/api-client";
 import { CampaignsSkeleton } from "@/components/app/page-skeletons";
 import type { Campaign } from "@/components/app/create-campaign-modal";
-import { Megaphone, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Megaphone, Pause, Play, Plus, Trash2 } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SearchInput } from "@/components/ui/search-input";
 import { ServiceHealthBanner } from "@/components/app/service-health-banner";
+import { StoppedCampaignsModal } from "@/components/app/stopped-campaigns-modal";
+import { bounceRatePct, bounceWarning } from "@/lib/campaign-health";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { PageHeader, Toolbar } from "@/components/ui/page-header";
 import { Pill, type PillColor } from "@/components/ui/pill";
@@ -81,6 +83,10 @@ export function CampaignsClient() {
   const [pausingCampaign, setPausingCampaign] = useState<Campaign | null>(null);
   const [pauseLoading, setPauseLoading] = useState(false);
   const [resumingId, setResumingId] = useState<string | null>(null);
+  // "Review & resume" modal: open, and the campaign it was opened from (null = banner).
+  const [stoppedOpen, setStoppedOpen] = useState(false);
+  const [stoppedFocus, setStoppedFocus] = useState<string | null>(null);
+  const openStopped = (focus: string | null) => { setStoppedFocus(focus); setStoppedOpen(true); };
 
   const userMap = new Map(users.map((u) => [u.id, u]));
 
@@ -103,6 +109,14 @@ export function CampaignsClient() {
     Live:   list.filter((c) => c.status === "Live").length,
     Paused: list.filter((c) => c.status === "Paused").length,
   };
+
+  // Same reach rule as the row buttons: campaign-wide actions on a campaign
+  // shared with a teammate's leads need campaigns:all.
+  const canSendFor = (c: Campaign) => (seesAll("campaigns") || c.canEditSettings === true) && can("campaigns:send");
+  const isBlocked = (c: Campaign) => c.status === "Live" && !c.sendingHeldAt && (c.blockedParts?.length ?? 0) > 0;
+  const blockedCount = list.filter((c) => isBlocked(c) && canSendFor(c)).length;
+  const pausedCount = list.filter((c) => !isBlocked(c) && c.status === "Paused" && canSendFor(c)).length;
+  const stoppedCount = blockedCount + pausedCount;
 
   async function handleResume(c: Campaign) {
     if (!session || resumingId) return;
@@ -149,6 +163,27 @@ export function CampaignsClient() {
       <div className="shrink-0 px-4 pt-3 empty:hidden">
         <ServiceHealthBanner />
       </div>
+
+      {/* Instantly can stop a part by itself (Bounce Protect) while the row
+          still says Live, so silence must be visible here. */}
+      {can("campaigns:send") && stoppedCount > 0 && (
+        <div className="shrink-0 px-4 pt-3">
+          <div className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 dark:border-red-500/30 dark:bg-red-500/10">
+            <AlertTriangle className="size-4 shrink-0 text-red-700 dark:text-red-400" />
+            <div className="min-w-0 text-[13px]">
+              <p className="font-medium text-red-800 dark:text-red-300">
+                {stoppedCount} campaign{stoppedCount === 1 ? "" : "s"} stopped sending
+              </p>
+              <p className="text-red-700/90 dark:text-red-300/80">
+                {blockedCount} blocked by Instantly · {pausedCount} paused in Kuber
+              </p>
+            </div>
+            <Button size="sm" className="ml-auto" onClick={() => openStopped(null)}>
+              Review &amp; resume
+            </Button>
+          </div>
+        </div>
+      )}
 
       <Toolbar>
         <SegmentedTabs
@@ -205,7 +240,7 @@ export function CampaignsClient() {
             <TableHeader className="sticky top-0 z-10 bg-background">
               <TableRow>
                 <TableHead className="min-w-[220px]">Campaign</TableHead>
-                <TableHead className="w-24">Status</TableHead>
+                <TableHead className="w-44">Status</TableHead>
                 <TableHead className="w-28">Mode</TableHead>
                 {showOwners && <TableHead className="w-44">Owner</TableHead>}
                 <TableHead className="w-20 text-right">Leads</TableHead>
@@ -230,7 +265,10 @@ export function CampaignsClient() {
                 // Campaign-wide actions on a campaign shared with a teammate's leads need
                 // campaigns:all (the server refuses otherwise, can_edit_settings mirrors it).
                 const wide = seesAll("campaigns") || c.canEditSettings === true;
-                const canSend = wide && can("campaigns:send");
+                const canSend = canSendFor(c);
+                const blocked = isBlocked(c);
+                const parts = c.blockedParts ?? [];
+                const warnBounces = !blocked && c.status === "Live" && bounceWarning(c.bounced, c.delivered);
                 return (
                   <TableRow
                     key={c.id}
@@ -248,7 +286,24 @@ export function CampaignsClient() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Pill shape="sm" color={style.color}>{c.status}</Pill>
+                      {blocked ? (
+                        <div className="min-w-0">
+                          <Pill shape="sm" color="red" dot>Blocked</Pill>
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {parts[0].country ?? "Other"} part · {parts[0].reason}
+                            {parts.length > 1 && ` +${parts.length - 1} more`}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="min-w-0">
+                          <Pill shape="sm" color={style.color}>{c.status}</Pill>
+                          {warnBounces && (
+                            <p className="mt-0.5 truncate text-xs text-amber-700 dark:text-amber-400">
+                              Bounces {bounceRatePct(c.bounced, c.delivered)}% — check leads
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">
                       {c.humanInLoop ? "Human review" : "Auto-send"}
@@ -286,7 +341,17 @@ export function CampaignsClient() {
                             <Pause className="size-3.5" />
                           </Button>
                         )}
-                        {canSend && c.status === "Paused" && (
+                        {canSend && blocked && (
+                          <Button
+                            type="button" variant="ghost" size="icon-sm"
+                            title="Fix & resume"
+                            onClick={() => openStopped(c.id)}
+                            className="text-muted-foreground hover:text-green-700 dark:hover:text-green-400"
+                          >
+                            <Play className="size-3.5" />
+                          </Button>
+                        )}
+                        {canSend && !blocked && c.status === "Paused" && (
                           <Button
                             type="button" variant="ghost" size="icon-sm"
                             title="Resume campaign"
@@ -371,6 +436,12 @@ export function CampaignsClient() {
         }}
       />
 
+      <StoppedCampaignsModal
+        open={stoppedOpen}
+        onOpenChange={setStoppedOpen}
+        focusCampaignId={stoppedFocus}
+        onDone={() => { if (session) void loadCampaigns(session.access_token); }}
+      />
     </div>
   );
 }

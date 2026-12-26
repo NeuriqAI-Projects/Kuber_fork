@@ -1,5 +1,6 @@
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { pauseInstantlyCampaign, activateInstantlyCampaign, deleteInstantlyCampaign } from "@/lib/services/instantly";
+import { INSTANTLY_STATUS } from "@/lib/campaign-health";
 
 type Db = ReturnType<typeof createAdminClient>;
 
@@ -58,7 +59,7 @@ export async function pauseCampaign(db: Db, campaignId: string): Promise<{ pause
   const now = new Date().toISOString();
   const { done: paused, errors } = await eachSub(subs, async (sub) => {
     await retry429(() => pauseInstantlyCampaign(sub.instantly_campaign_id));
-    await db.from("instantly_campaigns").update({ status: "paused", updated_at: now }).eq("id", sub.id);
+    await db.from("instantly_campaigns").update({ status: "paused", instantly_status: INSTANTLY_STATUS.paused, updated_at: now }).eq("id", sub.id);
   });
   await db.from("campaigns").update({ status: "paused", updated_at: now }).eq("id", campaignId);
   return { paused, errors };
@@ -92,7 +93,7 @@ export async function resumeCampaign(db: Db, campaignId: string): Promise<{ resu
   const now = new Date().toISOString();
   const { done: resumed, errors } = await eachSub(subs, async (sub) => {
     await retry429(() => activateInstantlyCampaign(sub.instantly_campaign_id));
-    await db.from("instantly_campaigns").update({ status: "active", updated_at: now }).eq("id", sub.id);
+    await db.from("instantly_campaigns").update({ status: "active", instantly_status: INSTANTLY_STATUS.active, updated_at: now }).eq("id", sub.id);
   });
   await db.from("campaigns").update({
     status: "active",

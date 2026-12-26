@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, after } from "next/server";
 import { requireScope } from "@/lib/auth/api-auth";
 import { ok, fail } from "@/lib/api-response";
 import { CreateCampaignSchema } from "@/lib/validators/campaigns";
@@ -8,14 +8,33 @@ import { computeCampaignStats, type CampaignStatsRow } from "@/lib/campaign-stat
 import { dbForUser } from "@/lib/supabase/scoped";
 import { isOwnUploadPath } from "@/lib/services/attachment-upload";
 import { canSeeAll } from "@/lib/auth/scopes";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { blockedParts, syncInstantlyStatusesIfStale } from "@/lib/services/campaign-health";
+import { instantlyStopReason, type BlockedPartSummary } from "@/lib/campaign-health";
 
 export const maxDuration = 60;
+
+/** Adds `blocked_parts` (the parts Instantly stopped) to each campaign row. A
+ *  failed read just shows no Blocked pill rather than breaking the list. */
+async function withBlockedParts<T extends Record<string, unknown>>(db: ReturnType<typeof dbForUser>, rows: T[]) {
+  const parts = await blockedParts(db, rows.map((r) => r.id as string)).catch(() => []);
+  const byCampaign = new Map<string, BlockedPartSummary[]>();
+  for (const p of parts) {
+    const list = byCampaign.get(p.campaign_id) ?? [];
+    list.push({ country: p.country, reason: instantlyStopReason(p.instantly_status) ?? "Stopped by Instantly" });
+    byCampaign.set(p.campaign_id, list);
+  }
+  return rows.map((r) => ({ ...r, blocked_parts: byCampaign.get(r.id as string) ?? [] }));
+}
 
 export async function GET(req: NextRequest) {
   let user: Awaited<ReturnType<typeof requireScope>>;
   try { user = await requireScope(req, "campaigns:read"); } catch (r) { return r as Response; }
 
   const db = dbForUser(user);
+  // Refresh the Instantly status mirror after the response, at most hourly.
+  // Admin client: one Instantly workspace shared by every company.
+  after(() => syncInstantlyStatusesIfStale(createAdminClient(), 60 * 60 * 1000));
 
   // A campaign is a container that may hold leads from several lead owners
   // (spec §5). A member without campaigns:all sees any campaign that contains
@@ -39,7 +58,7 @@ export async function GET(req: NextRequest) {
         .order("created_at", { ascending: false });
       if (error) return fail(500, "INTERNAL", error.message);
       return ok({
-        campaigns: (data ?? []).map((c) => {
+        campaigns: await withBlockedParts(db, (data ?? []).map((c) => {
           const s = byId.get(c.id as string)!;
           return {
             ...c,
@@ -52,7 +71,7 @@ export async function GET(req: NextRequest) {
             cold_count: s.cold_count,
             can_edit_settings: s.can_edit_settings,
           };
-        }),
+        })),
       });
     }
 
@@ -117,7 +136,7 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return ok({ campaigns: scoped });
+    return ok({ campaigns: await withBlockedParts(db, scoped) });
   }
 
   const { data, error } = await db
@@ -128,7 +147,7 @@ export async function GET(req: NextRequest) {
 
   if (error) return fail(500, "INTERNAL", error.message);
   // Members with campaigns:all administer every campaign, so this is always true for them.
-  return ok({ campaigns: (data ?? []).map((c) => ({ ...c, can_edit_settings: true })) });
+  return ok({ campaigns: await withBlockedParts(db, (data ?? []).map((c) => ({ ...c, can_edit_settings: true }))) });
 }
 
 // Any member with campaigns:write may create a campaign. A member without

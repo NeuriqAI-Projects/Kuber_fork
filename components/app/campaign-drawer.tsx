@@ -90,6 +90,7 @@ import {
 } from "@/lib/api-client";
 import { RegenerateDraftsModal } from "@/components/app/regenerate-drafts-modal";
 import { HoldSendingModal } from "@/components/app/hold-sending-modal";
+import { StoppedCampaignsModal } from "@/components/app/stopped-campaigns-modal";
 import { CampaignCredits } from "@/components/app/campaign-credits";
 import { ReplaceLeadModal, type ReplaceLeadTarget } from "@/components/app/replace-lead-modal";
 import { DiscussionComment } from "@/components/app/discussion-comment";
@@ -1074,6 +1075,8 @@ export function CampaignDetail({
    *  delayed, never lost. */
   const [holdBusy, setHoldBusy] = useState(false);
   const [holdConfirmOpen, setHoldConfirmOpen] = useState(false);
+  /** "Fix & resume" modal for parts Instantly stopped by itself. */
+  const [fixResumeOpen, setFixResumeOpen] = useState(false);
   const [sendAllWarnOpen, setSendAllWarnOpen] = useState(false);
   /** Leads waiting for the "Remove from campaign" confirm; null = closed. */
   const [removeIds, setRemoveIds] = useState<string[] | null>(null);
@@ -3566,6 +3569,29 @@ export function CampaignDetail({
           )}
         </div>
       )}
+
+      {/* ── Blocked banner: Instantly stopped a part by itself (bounces,
+          broken mailbox) while the campaign still reads Live. */}
+      {canSend && sharedOk && campaign.status === "Live" && !heldAt && !!campaign.blockedParts?.length && (
+        <div className="shrink-0 flex items-center gap-2.5 flex-wrap border-b border-red-200 bg-red-50 px-6 py-2 dark:border-red-500/30 dark:bg-red-500/10">
+          <AlertTriangle className="size-4 shrink-0 text-red-700 dark:text-red-400" />
+          <p className="text-[13px] font-medium text-red-800 dark:text-red-300">
+            Instantly stopped sending the {campaign.blockedParts[0].country ?? "Other"} part
+            {campaign.blockedParts.length > 1 && ` (+${campaign.blockedParts.length - 1} more)`}
+            <span className="font-normal"> — {campaign.blockedParts[0].reason}.</span>
+          </p>
+          <Button size="sm" className="ml-auto" onClick={() => setFixResumeOpen(true)}>
+            <PlayCircle />
+            Fix &amp; resume
+          </Button>
+        </div>
+      )}
+      <StoppedCampaignsModal
+        open={fixResumeOpen}
+        onOpenChange={setFixResumeOpen}
+        focusCampaignId={campaign.id}
+        onDone={() => { if (appSession?.access_token) void loadCampaigns(appSession.access_token); }}
+      />
 
       {/* ── Record header: name (editable), status and mode ──────────────── */}
       <RecordHeader
